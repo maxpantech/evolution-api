@@ -1,0 +1,97 @@
+name: Deploy DEV (AWS)
+
+# Esteira do ambiente dev na AWS (infra-iac-aws#243, passo 10).
+# Build da imagem → ECR linvo-evolution-api-dev (tags `develop` + aammddhhmmss BRT)
+# → force-new-deployment do serviço linvo-evolution-dev no cluster linvo-develop.
+# A task definition aponta para a tag móvel `develop`, então não há td nova.
+# Rollback: retag de uma imagem aammddhhmmss anterior como `develop` + force deploy.
+#
+# Gatilho: push na `develop`. Em 28/11 a `develop` antiga do fork (develop do
+# upstream, parada) foi guardada como `develop-upstream-2026-08` e a `develop`
+# foi recriada a partir da `main-maxpantech` (prd). Fluxo: develop → main-maxpantech.
+# As esteiras de STG/prd seguem na infra-iac-aws#246.
+
+on:
+  push:
+    branches:
+      - develop
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-dev-aws
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  AWS_ROLE_ARN: arn:aws:iam::984062269760:role/github-actions-deploy-evolution-dev
+  ECR_REPOSITORY: linvo-evolution-api-dev
+  ECS_CLUSTER: linvo-develop
+  ECS_SERVICE: linvo-evolution-dev
+
+jobs:
+  deploy:
+    name: Build & Deploy no ECS (dev AWS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Credenciais AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login no ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Tag de data (BRT)
+        id: meta
+        run: echo "ts=$(TZ=America/Sao_Paulo date +%y%m%d%H%M%S)" >> $GITHUB_OUTPUT
+
+      - name: Build e push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ steps.meta.outputs.ts }}
+            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:develop
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=dev-aws
+          cache-to: type=gha,mode=max,scope=dev-aws
+
+      - name: Resumo
+        run: |
+          echo "Imagem: ${{ env.ECR_REPOSITORY }}:${{ steps.meta.outputs.ts }} (develop) @ $GITHUB_SHA" >> $GITHUB_STEP_SUMMARY
+
+      - name: Deploy (force-new-deployment)
+        run: |
+          aws ecs update-service --cluster $ECS_CLUSTER --service $ECS_SERVICE \
+            --force-new-deployment --query 'service.deployments[0].id' --output text
+
+      - name: Aguardar serviço estável
+        run: |
+          DESIRED=$(aws ecs describe-services --cluster $ECS_CLUSTER --services $ECS_SERVICE \
+            --query 'services[0].desiredCount' --output text)
+          if [ "$DESIRED" = "0" ]; then
+            echo "Serviço desligado (fora do horário 07:30–20:00 seg–sex). A imagem sobe no próximo wake." | tee -a $GITHUB_STEP_SUMMARY
+            exit 0
+          fi
+          aws ecs wait services-stable --cluster $ECS_CLUSTER --services $ECS_SERVICE
+          echo "Serviço estável." >> $GITHUB_STEP_SUMMARY
