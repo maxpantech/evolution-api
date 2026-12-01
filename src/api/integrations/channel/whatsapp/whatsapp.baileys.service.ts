@@ -1163,7 +1163,7 @@ export class BaileysStartupService extends ChannelStartupService {
           );
         }
       } catch (error) {
-        console.error(error);
+        this.logger.error(error);
         this.logger.error(`Error: ${error.message}`);
       }
     },
@@ -3390,7 +3390,7 @@ export class BaileysStartupService extends ChannelStartupService {
         return await sharp(imageBuffer).webp().toBuffer();
       }
     } catch (error) {
-      console.error('Erro ao converter a imagem para WebP:', error);
+      this.logger.error(['Erro ao converter a imagem para WebP:', error?.message]);
       throw error;
     }
   }
@@ -3530,7 +3530,7 @@ export class BaileysStartupService extends ChannelStartupService {
       });
 
       ffmpegProcess.on('error', (error) => {
-        console.error('Error in ffmpeg process', error);
+        this.logger.error(['Error in ffmpeg process', error?.message]);
         reject(error);
       });
 
@@ -3549,7 +3549,7 @@ export class BaileysStartupService extends ChannelStartupService {
       inputStream.pipe(ffmpegProcess.stdin);
 
       inputStream.on('error', (err) => {
-        console.error('Error in inputStream', err);
+        this.logger.error(['Error in inputStream', err?.message]);
         ffmpegProcess.stdin.end();
         reject(err);
       });
@@ -3610,7 +3610,7 @@ export class BaileysStartupService extends ChannelStartupService {
         });
 
         outputAudioStream.on('error', (error) => {
-          console.log('error', error);
+          this.logger.error(['Error in outputAudioStream', error?.message]);
           reject(error);
         });
 
@@ -3652,8 +3652,8 @@ export class BaileysStartupService extends ChannelStartupService {
             '0',
           ])
           .pipe(outputAudioStream, { end: true })
-          .on('error', function (error) {
-            console.log('error', error);
+          .on('error', (error) => {
+            this.logger.error(['Error in audio conversion', error?.message]);
             reject(error);
           });
       });
@@ -3666,7 +3666,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (file?.buffer) {
       mediaData.audio = file.buffer.toString('base64');
     } else if (!isURL(data.audio) && !isBase64(data.audio)) {
-      console.error('Invalid file or audio source');
+      this.logger.error('Invalid file or audio source');
       throw new BadRequestException('File buffer, URL, or base64 audio is required');
     }
 
@@ -5017,7 +5017,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
       return { participants: parsedParticipants };
     } catch (error) {
-      console.error(error);
+      this.logger.error(error);
       throw new NotFoundException('No participants', error.toString());
     }
   }
@@ -5401,7 +5401,7 @@ export class BaileysStartupService extends ChannelStartupService {
         catalog: productsCatalog,
       };
     } catch (error) {
-      console.log(error);
+      this.logger.error(error);
       return { wuid: jid, name: null, isBusiness: false };
     }
   }
