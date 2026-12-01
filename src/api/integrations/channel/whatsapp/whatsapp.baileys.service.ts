@@ -478,8 +478,19 @@ export class BaileysStartupService extends ChannelStartupService {
             `[${this.instance.name}] Conexão substituída por outra sessão (440 conflict/replaced, ${this.replacedStreak}ª seguida); reconectando em ${delayMs / 1000}s`,
           );
           this.scheduleReconnect(delayMs);
-        } else {
+        } else if (statusCode === DisconnectReason.restartRequired) {
+          // 515: pedido normal do WhatsApp (logo depois de parear, por exemplo); reconecta na hora.
           await this.reconnectNow();
+        } else {
+          // Demais quedas (408 timeout, 428, 500, 503...): reconectar na hora fazia, em 30/11/2026, ~400 instâncias
+          // que caíram juntas com 408 voltarem todas no mesmo instante. A CPU saturava, os handshakes estouravam o
+          // timeout, davam 408 de novo e o loop não parava. A espera cresce a cada queda seguida e tem jitter, para
+          // espalhar as reconexões no tempo.
+          const delayMs = this.withJitter(this.nextBackoffMs('failure'));
+          this.logger.error(
+            `[${this.instance.name}] Conexão caiu (${statusCode}, ${this.reconnectFailureStreak}ª seguida); reconectando em ${Math.round(delayMs / 1000)}s`,
+          );
+          this.scheduleReconnect(delayMs);
         }
       } else {
         this.sendDataWebhook(Events.STATUS_INSTANCE, {
@@ -805,6 +816,11 @@ export class BaileysStartupService extends ChannelStartupService {
     return Math.min(base * 2 ** (streak - 1), BaileysStartupService.RECONNECT_BACKOFF_MAX_MS);
   }
 
+  // Sorteia entre 50% e 150% da espera, para instâncias que caíram juntas não reconectarem no mesmo instante.
+  private withJitter(ms: number) {
+    return Math.round(ms * (0.5 + Math.random()));
+  }
+
   // Reconecta já; se a tentativa falhar, agenda outra com espera em vez de largar a instância fechada para sempre.
   private async reconnectNow() {
     try {
@@ -845,13 +861,14 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   // Conexão aberta: cancela reconexão pendente e, se ela ficar de pé por um tempo, zera as sequências de espera.
+  // Zerar só depois de estável: uma instância que abre e cai logo em seguida não volta para espera zero.
   private markConnectionOpened() {
     this.clearReconnectTimer();
-    this.reconnectFailureStreak = 0;
     this.clearStableConnectionTimer();
     this.stableConnectionTimer = setTimeout(() => {
       this.stableConnectionTimer = null;
       this.replacedStreak = 0;
+      this.reconnectFailureStreak = 0;
     }, BaileysStartupService.STABLE_CONNECTION_MS);
   }
 
