@@ -823,8 +823,8 @@ export class BaileysStartupService extends ChannelStartupService {
     // stream com `stream:error <ack class="status">` (500), reentrega o Status a cada ~50 min e, enquanto ele
     // fica sem ack, segura mensagens e recibos recebidos. Upstream: WhiskeySockets/Baileys#2958. Aqui só
     // confirmamos o recebimento, sem processar o conteúdo.
-    // shortcut: com readStatus=true o Status continua sem virar messages.upsert; resolve de vez ao subir o
-    // Baileys para uma versão com o #2958.
+    // shortcut: só confirma; com readStatus=true o Status não vira messages.upsert. Remover este handler ao subir
+    // o Baileys para uma versão com o #2958 (ele passa a dar o ack sozinho).
     const client = this.client;
     client.ws.on('CB:status', async (node: BinaryNode) => {
       const { id, from, participant, type } = node.attrs;
