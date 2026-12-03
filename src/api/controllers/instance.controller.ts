@@ -435,13 +435,26 @@ export class InstanceController {
 
   public async logout({ instanceName }: InstanceDto) {
     const { instance } = await this.connectionState({ instanceName });
+    const waInstance = this.waMonitor.waInstances[instanceName];
+
+    // Instância que não está aberta (presa reconectando, por exemplo) não consegue avisar o WhatsApp do logout,
+    // mas ainda pode ter a sessão local apagada para forçar a leitura do QR.
+    if (instance.state !== 'open' && typeof waInstance?.logoutDisconnectedInstance === 'function') {
+      try {
+        await waInstance.logoutDisconnectedInstance();
+
+        return { status: 'SUCCESS', error: false, response: { message: 'Instance logged out' } };
+      } catch (error) {
+        throw new InternalServerErrorException(error.toString());
+      }
+    }
 
     if (instance.state === 'close') {
       throw new BadRequestException('The "' + instanceName + '" instance is not connected');
     }
 
     try {
-      await this.waMonitor.waInstances[instanceName]?.logoutInstance();
+      await waInstance?.logoutInstance();
 
       return { status: 'SUCCESS', error: false, response: { message: 'Instance logged out' } };
     } catch (error) {
