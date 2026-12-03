@@ -827,10 +827,13 @@ export class BaileysStartupService extends ChannelStartupService {
     // o Baileys para uma versão com o #2958 (ele passa a dar o ack sozinho).
     const client = this.client;
     client.ws.on('CB:status', async (node: BinaryNode) => {
-      const { id, from, participant, type } = node.attrs;
+      const { id, from, participant, recipient, type } = node.attrs;
       const attrs: Record<string, string> = { id, to: from, class: 'status' };
       if (participant) {
         attrs.participant = participant;
+      }
+      if (recipient) {
+        attrs.recipient = recipient;
       }
       if (type) {
         attrs.type = type;
