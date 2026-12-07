@@ -92,6 +92,7 @@ import { useMultiFileAuthStateRedisDb } from '@utils/use-multi-file-auth-state-r
 import axios from 'axios';
 import makeWASocket, {
   AnyMessageContent,
+  BinaryNode,
   BufferedEventData,
   BufferJSON,
   CacheStore,
@@ -815,6 +816,34 @@ export class BaileysStartupService extends ChannelStartupService {
       this.logger.verbose(['CB:ack,class:call', packet]);
       const payload = { event: 'CB:ack,class:call', packet: packet };
       this.sendDataWebhook(Events.CALL, payload, true, ['websocket']);
+    });
+
+    // O WhatsApp passou a entregar o Status dos contatos como stanza <status> (antes era <message> para
+    // status@broadcast). O Baileys 7.0.0-rc.9 não registra CB:status e nunca manda o ack: o servidor fecha o
+    // stream com `stream:error <ack class="status">` (500), reentrega o Status a cada ~50 min e, enquanto ele
+    // fica sem ack, segura mensagens e recibos recebidos. Upstream: WhiskeySockets/Baileys#2958. Aqui só
+    // confirmamos o recebimento, sem processar o conteúdo.
+    // shortcut: só confirma; com readStatus=true o Status não vira messages.upsert. Remover este handler ao subir
+    // o Baileys para uma versão com o #2958 (ele passa a dar o ack sozinho).
+    const client = this.client;
+    client.ws.on('CB:status', async (node: BinaryNode) => {
+      const { id, from, participant, recipient, type } = node.attrs;
+      const attrs: Record<string, string> = { id, to: from, class: 'status' };
+      if (participant) {
+        attrs.participant = participant;
+      }
+      if (recipient) {
+        attrs.recipient = recipient;
+      }
+      if (type) {
+        attrs.type = type;
+      }
+
+      try {
+        await client.sendNode({ tag: 'ack', attrs });
+      } catch (error) {
+        this.logger.error(['Erro ao confirmar <status>', error?.message]);
+      }
     });
 
     this.phoneNumber = number;
