@@ -257,6 +257,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
   private presenceInterval: NodeJS.Timeout | null = null;
+  private presenceTimer: NodeJS.Timeout | null = null;
 
   // Uma instância só pode ter uma socket viva. Duas sockets com a mesma sessão se derrubam pelo WhatsApp
   // (stream:error conflict/replaced, 440) e, como o 'close' de cada uma reconectava, o loop só parava no restart.
@@ -584,8 +585,6 @@ export class BaileysStartupService extends ChannelStartupService {
       `,
       );
 
-      // Força presença como unavailable periodicamente para evitar mute das notificações
-      // A presença expira após ~10 segundos, então precisamos renovar periodicamente
       this.startPresenceInterval();
 
       await this.prismaRepository.instance.update({
@@ -952,29 +951,38 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  // Presença 'unavailable' mantém o push das notificações no celular do dono. Antes ia a cada 5s por instância
+  // (~80 stanzas/s com 400 instâncias, ~7 mi/dia): tráfego de robô para o WhatsApp. Agora vai ao conectar, 10s depois
+  // de cada envio (o que deixa o aparelho online) e, por garantia, a cada 5 min.
   private startPresenceInterval() {
-    // Limpa interval anterior se existir
     this.stopPresenceInterval();
 
-    // Envia presença unavailable imediatamente após 3 segundos (aguarda nome estar disponível)
-    setTimeout(async () => {
-      await this.sendUnavailablePresence();
-    }, 3000);
+    // 3s: espera o nome do perfil ficar disponível
+    this.scheduleUnavailablePresence(3_000);
 
-    // Renova a presença a cada 5 segundos (expira em ~10s)
-    this.presenceInterval = setInterval(async () => {
-      await this.sendUnavailablePresence();
-    }, 5000);
-
-    this.logger.info('Presence interval started - keeping device notifications active');
+    this.presenceInterval = setInterval(() => this.sendUnavailablePresence(), 5 * 60_000);
   }
 
   private stopPresenceInterval() {
     if (this.presenceInterval) {
       clearInterval(this.presenceInterval);
       this.presenceInterval = null;
-      this.logger.info('Presence interval stopped');
     }
+    if (this.presenceTimer) {
+      clearTimeout(this.presenceTimer);
+      this.presenceTimer = null;
+    }
+  }
+
+  // Uma rajada de envios gera uma presença só, depois do último.
+  private scheduleUnavailablePresence(delayMs = 10_000) {
+    if (this.presenceTimer) {
+      clearTimeout(this.presenceTimer);
+    }
+    this.presenceTimer = setTimeout(() => {
+      this.presenceTimer = null;
+      this.sendUnavailablePresence();
+    }, delayMs);
   }
 
   private async sendUnavailablePresence() {
@@ -3040,6 +3048,8 @@ export class BaileysStartupService extends ChannelStartupService {
         });
       }
 
+      this.scheduleUnavailablePresence();
+
       return messageRaw;
     } catch (error) {
       this.logger.error(error);
@@ -3091,6 +3101,8 @@ export class BaileysStartupService extends ChannelStartupService {
 
         await this.client.sendPresenceUpdate('paused', sender);
       }
+
+      this.scheduleUnavailablePresence();
 
       return { presence: data.presence };
     } catch (error) {
