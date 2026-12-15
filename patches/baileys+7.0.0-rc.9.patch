@@ -1,0 +1,33 @@
+diff --git a/node_modules/baileys/lib/Socket/messages-send.js b/node_modules/baileys/lib/Socket/messages-send.js
+index 074978f..cb2138e 100644
+--- a/node_modules/baileys/lib/Socket/messages-send.js
++++ b/node_modules/baileys/lib/Socket/messages-send.js
+@@ -673,12 +673,28 @@ export const makeMessagesSocket = (config) => {
+                     });
+                 }
+             }
++            // Telefone por trás do @lid: sem ele os outros aparelhos da conta mostram "Usuário desconhecido".
++            // Em reenvio só vai para aparelho próprio. Falha na busca nunca impede o envio.
++            let peerRecipientPn;
++            if (isLid &&
++                (!participant || areJidsSameUser(participant.jid, meId) || areJidsSameUser(participant.jid, meLid))) {
++                try {
++                    const pn = jidNormalizedUser((await signalRepository.lidMapping.getPNForLID(destinationJid)) || undefined);
++                    if (isPnUser(pn)) {
++                        peerRecipientPn = pn;
++                    }
++                }
++                catch (error) {
++                    logger.warn({ error, destinationJid }, 'failed to resolve peer_recipient_pn, sending without it');
++                }
++            }
+             const stanza = {
+                 tag: 'message',
+                 attrs: {
+                     id: msgId,
+                     to: destinationJid,
+                     type: getMessageType(message),
++                    ...(peerRecipientPn ? { peer_recipient_pn: peerRecipientPn } : {}),
+                     ...(additionalAttributes || {})
+                 },
+                 content: binaryNodeContent
